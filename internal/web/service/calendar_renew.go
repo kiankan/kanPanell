@@ -69,16 +69,30 @@ func nextWeeklyRenewal(from time.Time, weekday int, loc *time.Location) time.Tim
 	return from
 }
 
-// Find the first valid instant of a local date: Date can pick a repeated
-// midnight or normalize a nonexistent midnight into the preceding day.
+// Find the canonical start of a local date. If midnight occurs twice because
+// the clock moves backward at midnight, use the second occurrence; otherwise
+// use the first valid instant (which may be later than 00:00 on a skipped midnight).
 func localCalendarDateStart(date time.Time, loc *time.Location) (time.Time, bool) {
 	localDate := func(at time.Time) time.Time {
 		local := at.In(loc)
 		return time.Date(local.Year(), local.Month(), local.Day(), 0, 0, 0, 0, time.UTC)
 	}
+	preferSecondMidnight := func(start time.Time) time.Time {
+		_, end := start.ZoneBounds()
+		if end.IsZero() {
+			return start
+		}
+		repeated := end.In(loc)
+		if localDate(repeated).Equal(date) &&
+			repeated.Hour() == 0 && repeated.Minute() == 0 && repeated.Second() == 0 {
+			return repeated
+		}
+		return start
+	}
+
 	candidate := time.Date(date.Year(), date.Month(), date.Day(), 0, 0, 0, 0, loc)
 	if localDate(candidate).Equal(date) && localDate(candidate.Add(-time.Second)).Before(date) {
-		return candidate, true
+		return preferSecondMidnight(candidate), true
 	}
 	low, high := candidate.Unix()-86400, candidate.Unix()+86400
 	for low < high {
@@ -90,7 +104,10 @@ func localCalendarDateStart(date time.Time, loc *time.Location) (time.Time, bool
 		}
 	}
 	start := time.Unix(low, 0).In(loc)
-	return start, localDate(start).Equal(date)
+	if !localDate(start).Equal(date) {
+		return start, false
+	}
+	return preferSecondMidnight(start), true
 }
 
 func nextClientRenewal(expiry int64, reset, day, weekday int, loc *time.Location) int64 {
